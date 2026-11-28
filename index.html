@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Block Drift — 3D 方块赛车</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #1a1a1f;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    #hud-root {
+      position: fixed;
+      inset: 0;
+      pointer-events: none; /* HUD 不拦截键盘/鼠标 */
+    }
+  </style>
+
+  <!--
+    依赖策略：项目当前没有 package.json，也没有 node_modules。
+    采用 importmap 从 CDN 引入 three@0.160.x，无需 npm 安装或构建配置。
+
+    重要：ES Module 不能从 file:// 直接加载（浏览器会因 origin 为 null 拦截），
+    必须通过 http:// 打开。请用 node serve.cjs（或双击 start.bat）启动本地服务器，
+    然后访问 http://127.0.0.1:5173/ 。
+  -->
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.160.1/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.160.1/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div id="hud-root"></div>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
