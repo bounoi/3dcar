@@ -43,6 +43,14 @@ export function createHUD(root = document.getElementById('hud-root')) {
     <div id="hud-nitro-ready" style="min-height:20px;font-weight:700;color:#ffd54f;"></div>
     <div id="hud-boost-window" style="min-height:26px;margin-top:6px;text-align:center;
          border:2px solid transparent; border-radius:6px; font-weight:700;"></div>
+    <!-- 圈速区域（本轮新增，与上方速度/集气/漂移显示互不影响） -->
+    <div id="hud-lap-section" style="margin-top:10px;padding-top:8px;border-top:1px solid rgba(120,140,180,0.4);font-size:13px;">
+      <div style="font-weight:700;margin-bottom:4px;color:#8fd6a0;">🏁 圈速</div>
+      <div>圈数：<span id="hud-lap-count" style="font-weight:700;">0</span></div>
+      <div>当前圈：<span id="hud-lap-current" style="font-weight:700;">0.00</span> s</div>
+      <div>上圈：<span id="hud-lap-last">--</span></div>
+      <div>最佳：<span id="hud-lap-best" style="color:#ffd54f;">--</span></div>
+    </div>
   `;
   root?.appendChild(panel);
 
@@ -52,6 +60,11 @@ export function createHUD(root = document.getElementById('hud-root')) {
   const elChargeBar = panel.querySelector('#hud-charge-bar');
   const elNitroReady = panel.querySelector('#hud-nitro-ready');
   const elBoostWindow = panel.querySelector('#hud-boost-window');
+  // 圈速区域 DOM（本轮新增）
+  const elLapCount = panel.querySelector('#hud-lap-count');
+  const elLapCurrent = panel.querySelector('#hud-lap-current');
+  const elLapLast = panel.querySelector('#hud-lap-last');
+  const elLapBest = panel.querySelector('#hud-lap-best');
 
   // 退化路径用的状态跟踪（sim 暴露 boostWindowActive 时不用）
   let prevState = 'normal';
@@ -114,5 +127,17 @@ export function createHUD(root = document.getElementById('hud-root')) {
     elSpeed.style.color = state.smallBoostActive ? '#ffe45e' : '#eef3ff';
   }
 
-  return { update };
+  /**
+   * 本轮新增：更新圈速显示。
+   * @param {object} lap lapTimer.getState() 的返回值（只读）
+   */
+  function updateLap(lap) {
+    if (!lap) return;
+    elLapCount.textContent = String(lap.lapCount ?? 0);
+    elLapCurrent.textContent = (lap.currentLapTime ?? 0).toFixed(2);
+    elLapLast.textContent = lap.lastLapTime == null ? '--' : `${lap.lastLapTime.toFixed(2)} s`;
+    elLapBest.textContent = lap.bestLapTime == null ? '--' : `${lap.bestLapTime.toFixed(2)} s`;
+  }
+
+  return { update, updateLap };
 }

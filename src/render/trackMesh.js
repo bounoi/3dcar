@@ -1,0 +1,124 @@
+/**
+ * 赛道视觉：全部由 BoxGeometry 拼装，不加载外部模型/贴图。
+ * 只读 track 对象的数据，不反向写 track 状态。
+ *
+ * 坐标约定与 sim 一致：XZ 平面，y 向上；路面 y=0.05，护栏 y=0.4，
+ * 检查点门沿赛道方向（dir=(dx,0,dz)）垂直于行进方向摆放。
+ */
+import * as THREE from 'three';
+
+const COLOR_ROAD = 0x383840;         // 深灰沥青
+const COLOR_RAIL_A = 0x4fc3f7;       // 青色护栏（都市感）
+const COLOR_RAIL_B = 0xffb74d;       // 橙色护栏（交替）
+const COLOR_GATE_IDLE = 0x3a4050;    // 未激活检查点：暗灰
+const COLOR_GATE_ACTIVE = 0xffd54f;  // 当前目标：高亮黄
+const COLOR_GATE_DONE = 0x22304a;    // 已通过：更暗
+
+export function createTrackMesh(track, scene) {
+  const group = new THREE.Group();
+
+  // ---------- 路面：每个路径段一个细长 Box ----------
+  const roadMat = new THREE.MeshStandardMaterial({ color: COLOR_ROAD, roughness: 0.95, metalness: 0 });
+  const path = track.path;
+  const n = path.length;
+  for (let i = 0; i < n; i++) {
+    const a = path[i];
+    const b = path[(i + 1) % n];
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const len = Math.hypot(dx, dz);
+    const seg = new THREE.Mesh(new THREE.BoxGeometry(track.width, 0.1, len + 0.05), roadMat);
+    seg.position.set((a.x + b.x) / 2, 0.05, (a.z + b.z) / 2);
+    seg.rotation.y = -Math.atan2(dz, dx); // 局部 +X 对齐段方向（与 vehicleMesh 同一约定）
+    group.add(seg);
+  }
+
+  // ---------- 护栏：两侧各一排低矮方块，沿路径方向 ----------
+  const railGeo = new THREE.BoxGeometry(0.3, 0.8, 1.0);
+  const railMats = [
+    new THREE.MeshStandardMaterial({ color: COLOR_RAIL_A, roughness: 0.6 }),
+    new THREE.MeshStandardMaterial({ color: COLOR_RAIL_B, roughness: 0.6 }),
+  ];
+  for (let i = 0; i < n; i++) {
+    const a = path[i];
+    const b = path[(i + 1) % n];
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const len = Math.hypot(dx, dz);
+    if (len < 0.01) continue;
+    const ux = dx / len, uz = dz / len;       // 前进方向
+    const nx = uz, nz = -ux;                   // 左侧法线（与 sim 的 right 反向）
+    const angle = -Math.atan2(dz, dx);
+    const stepCount = Math.max(1, Math.ceil(len / 4));
+    for (let s = 0; s < stepCount; s++) {
+      const t = (s + 0.5) / stepCount;
+      const cx = a.x + dx * t;
+      const cz = a.z + dz * t;
+      for (const side of [-1, 1]) {
+        const rail = new THREE.Mesh(railGeo, railMats[(i + s) % 2]);
+        rail.position.set(cx + nx * side * (track.halfWidth + 0.15), 0.4, cz + nz * side * (track.halfWidth + 0.15));
+        rail.rotation.y = angle;
+        group.add(rail);
+      }
+    }
+  }
+
+  // ---------- 检查点门：两根立柱 + 一根横梁 ----------
+  const gateMats = track.checkpoints.map(() =>
+    new THREE.MeshBasicMaterial({ color: COLOR_GATE_IDLE }));
+  const pillarGeo = new THREE.BoxGeometry(0.3, 2.4, 0.3);
+  const beamGeo = new THREE.BoxGeometry(0.3, 0.3, track.width * 0.8);
+  const gatePivots = [];
+  for (const cp of track.checkpoints) {
+    const pivot = new THREE.Group();
+    // 门的中心在 cp.position，绕 Y 旋转使局部 Z 轴沿“门的宽度方向”
+    // dir=(dx,dz)，宽度方向 right=(dz,-dx)；Three 绕 Y 角 θ 把局部 +Z 映到 (sinθ,0,cosθ)
+    // 要等于 (dz,-dx) → sinθ=dz, cosθ=-dx → θ = atan2(dz, -dx)
+    pivot.position.set(cp.position.x, 0, cp.position.z);
+    pivot.rotation.y = Math.atan2(cp.direction.z, -cp.direction.x);
+    const hw = cp.halfWidth;
+    const left = new THREE.Mesh(pillarGeo, gateMats[cp.index]);
+    left.position.set(0, 1.2, hw);
+    const right = new THREE.Mesh(pillarGeo, gateMats[cp.index]);
+    right.position.set(0, 1.2, -hw);
+    const beam = new THREE.Mesh(beamGeo, gateMats[cp.index]);
+    beam.position.set(0, 2.4, 0);
+    pivot.add(left, right, beam);
+    group.add(pivot);
+    gatePivots.push(pivot);
+  }
+
+  // ---------- 起终点格纹线：横向排布的小黑白方块 ----------
+  const sf = track.startFinish;
+  const cellGeo = new THREE.BoxGeometry(0.6, 0.02, 0.6);
+  const whiteMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const blackMat = new THREE.MeshBasicMaterial({ color: 0x101014 });
+  const sfPivot = new THREE.Group();
+  sfPivot.position.set(sf.position.x, 0.12, sf.position.z);
+  sfPivot.rotation.y = Math.atan2(sf.direction.z, -sf.direction.x); // 局部 Z 沿门宽方向
+  const cols = Math.floor((sf.halfWidth * 2) / 0.6);
+  for (let i = 0; i < cols; i++) {
+    for (let row = 0; row < 2; row++) {
+      const cell = new THREE.Mesh(cellGeo, (i + row) % 2 ? whiteMat : blackMat);
+      cell.position.set(row === 0 ? -0.3 : 0.3, 0, -sf.halfWidth + 0.3 + i * 0.6);
+      sfPivot.add(cell);
+    }
+  }
+  group.add(sfPivot);
+
+  scene.add(group);
+
+  let currentIndex = -1;
+  /** 每帧调用：高亮当前目标检查点，已通过的点变暗 */
+  function highlightCheckpoint(index) {
+    if (index === currentIndex) return;
+    currentIndex = index;
+    track.checkpoints.forEach((cp, i) => {
+      // 通过“索引小于当前目标”粗略判断已通过（CP0 在最后时特殊处理）
+      const done = i !== index && ((index === 0 && i > 0) || (index > 0 && i < index));
+      gateMats[i].color.setHex(i === index ? COLOR_GATE_ACTIVE : done ? COLOR_GATE_DONE : COLOR_GATE_IDLE);
+    });
+  }
+
+  return { group, highlightCheckpoint };
+}
