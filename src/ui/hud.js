@@ -152,5 +152,11 @@ export function createHUD(root = document.getElementById('hud-root'), options = 
     elLapBest.textContent = lap.bestLapTime == null ? '--' : `${lap.bestLapTime.toFixed(2)} s`;
   }
 
-  return { update, updateLap };
+  /** 切图时用：测试地图隐藏圈速区域 */
+  function setLapVisible(visible) {
+    const el = panel.querySelector('#hud-lap-section');
+    if (el) el.style.display = visible ? '' : 'none';
+  }
+
+  return { update, updateLap, setLapVisible };
 }

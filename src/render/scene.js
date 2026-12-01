@@ -101,6 +101,18 @@ export function createScene() {
     camera.lookAt(cameraTarget);
   }
 
+  /**
+   * 切图时用：一次性把相机 snap 到目标位置（不经过 updateCamera 的 lerp 路径），
+   * 避免从旧地图位置“飞”到新位置。
+   */
+  function snapCamera(state) {
+    const c = Math.cos(state.yaw);
+    const s = Math.sin(state.yaw);
+    camera.position.set(state.x - c * 8, 4, state.z - s * 8);
+    cameraTarget.set(state.x + c * 5, 0.5, state.z + s * 5);
+    camera.lookAt(cameraTarget);
+  }
+
   // ---------- 窗口自适应 ----------
   function onResize() {
     camera.aspect = window.innerWidth / window.innerHeight;
@@ -109,5 +121,5 @@ export function createScene() {
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   }
 
-  return { scene, camera, renderer, updateCamera, onResize };
+  return { scene, camera, renderer, updateCamera, snapCamera, onResize };
 }

@@ -100,7 +100,11 @@ function buildPath() {
   return path;
 }
 
-export function createTrack() {
+/**
+ * 十一城赛道构造（原 createTrack 的行为原样封装，路径/检查点/碰撞参数一字不改）。
+ * mapMeta 从地图配置透传，供下游决定碰撞/圈速/小地图。
+ */
+export function createShiyichengTrack(mapMeta = {}) {
   const path = buildPath();
   const width = TRACK_WIDTH;
   const halfWidth = width / 2;
@@ -240,5 +244,59 @@ export function createTrack() {
     isOnTrack,
     nearestOnPath,
     resolveCollision,
+    // 地图元信息（由 maps.js 透传；缺省时按十一城语义兜底为 true）
+    mapMeta: {
+      hasFence: mapMeta.hasFence ?? true,
+      hasLapTimer: mapMeta.hasLapTimer ?? true,
+      hasMinimap: mapMeta.hasMinimap ?? true,
+    },
+  };
+}
+
+/** 兼容旧调用名（main.js 等外部代码若仍引用 createTrack） */
+export const createTrack = createShiyichengTrack;
+
+/**
+ * 测试平面地图：结构与十一城一致（字段齐全），但无围栏、无碰撞、无检查点。
+ * - path：300×300 闭合矩形（仅提供 spawn / getNearestProgress 兜底，不画路面）。
+ * - width/halfWidth：400/200，保证 isOnTrack 恒为 true（车可在任意位置自由驾驶）。
+ * - checkpoints：空；startFinish：null；resolveCollision 为空操作。
+ * - getSpawn：矩形中心附近，朝 +X（与 yaw 约定一致）。
+ */
+export function createTestFlatTrack(mapMeta = {}) {
+  const S = 150; // 矩形半边长 → 300×300m
+  const path = [
+    { x: -S, z: -S }, { x: S, z: -S },
+    { x: S, z: S }, { x: -S, z: S },
+  ];
+  const width = 400;
+  const halfWidth = 200;
+  const noopCollision = () => false;
+
+  return {
+    path,
+    width,
+    halfWidth,
+    checkpoints: [],
+    startFinish: null,
+    totalLength: S * 8,
+    getSpawn() {
+      return { position: { x: 0, z: 0 }, yaw: 0 }; // 中心，朝 +X
+    },
+    applySpawn(vehicle) {
+      vehicle.x = 0; vehicle.z = 0; vehicle.yaw = 0;
+      vehicle.vx = 0; vehicle.vz = 0;
+    },
+    getNearestProgress() { return 0; },
+    isOnTrack() { return true; }, // 测试平面无边界，永远在赛道内
+    nearestOnPath(x, z) {
+      return { dist2: 0, distance: 0, x, z, segIndex: 0, t: 0, progress: 0 };
+    },
+    resolveCollision: noopCollision, // 不挡回、不减速
+    mapMeta: {
+      hasFence: mapMeta.hasFence ?? false,
+      hasLapTimer: mapMeta.hasLapTimer ?? false,
+      hasMinimap: mapMeta.hasMinimap ?? false,
+    },
   };
 }

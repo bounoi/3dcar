@@ -17,6 +17,51 @@ const COLOR_GATE_DONE = 0x22304a;    // 已通过：更暗
 export function createTrackMesh(track, scene) {
   const group = new THREE.Group();
 
+  // ====================================================================
+  // 分支：测试平面地图（hasFence === false）
+  // 不生成围栏/检查点/起终点线，只放一个大地面 + 出生点周围的参照方块。
+  // 十一城分支（下方 hasFence === true）代码完全不变。
+  // ====================================================================
+  if (track.mapMeta && track.mapMeta.hasFence === false) {
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(400, 400),
+      new THREE.MeshStandardMaterial({ color: 0x2b2b33, roughness: 0.95 }),
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.y = -0.01;
+    group.add(ground);
+
+    // 出生点周围 100m 半径内每 20m 一圈参照方块（感知速度与位置）
+    const refGeo = new THREE.BoxGeometry(1, 1, 1);
+    const refMatA = new THREE.MeshStandardMaterial({ color: COLOR_RAIL_A, roughness: 0.8 });
+    const refMatB = new THREE.MeshStandardMaterial({ color: COLOR_RAIL_B, roughness: 0.8 });
+    const spawn = track.getSpawn();
+    for (let ring = 20; ring <= 100; ring += 20) {
+      const count = Math.floor((2 * Math.PI * ring) / 20);
+      for (let i = 0; i < count; i++) {
+        const a = (i / count) * Math.PI * 2;
+        const block = new THREE.Mesh(refGeo, i % 2 === 0 ? refMatA : refMatB);
+        block.position.set(
+          spawn.position.x + Math.cos(a) * ring,
+          0.5,
+          spawn.position.z + Math.sin(a) * ring,
+        );
+        group.add(block);
+      }
+    }
+
+    scene.add(group);
+    return {
+      group,
+      highlightCheckpoint() {}, // 空实现：测试地图无检查点
+      dispose() { disposeGroup(group); },
+    };
+  }
+
+  // ====================================================================
+  // 十一城分支（hasFence !== false）：以下所有代码保持原样
+  // ====================================================================
+
   // ---------- 路面：每个路径段一个细长 Box ----------
   const roadMat = new THREE.MeshStandardMaterial({ color: COLOR_ROAD, roughness: 0.95, metalness: 0 });
   const path = track.path;
@@ -172,5 +217,21 @@ export function createTrackMesh(track, scene) {
     });
   }
 
-  return { group, highlightCheckpoint };
+  return {
+    group,
+    highlightCheckpoint,
+    /** 切图时释放本 group 的几何与材质，避免内存泄漏 */
+    dispose() { disposeGroup(group); },
+  };
+}
+
+/** 递归释放 group 内所有几何与材质（同一几何/材质被多对象共享时可安全重复 dispose） */
+function disposeGroup(group) {
+  group.traverse((obj) => {
+    if (obj.geometry) obj.geometry.dispose();
+    if (obj.material) {
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mats) m.dispose();
+    }
+  });
 }
