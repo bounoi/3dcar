@@ -1,5 +1,5 @@
 /**
- * Block Drift — 主循环：input → sim.step(dt) → 碰撞/计圈 → render.sync(state)
+ * Block Drift — 主循环：input → sim.step(dt) → 碰撞/计圈 → 音效 → render.sync(state)
  *
  * 严格按 sim 层实际接口对接：
  *   - vehicle.step(dt, input)、vehicle.getVehicleState()、vehicle.reset()
@@ -19,14 +19,27 @@ import { createTrackMesh } from './render/trackMesh.js';
 import { createSkidmarks } from './render/skidmarks.js';
 import { createHUD } from './ui/hud.js';
 import { createTuningPanel } from './ui/tuningPanel.js';
+import { createSettingsPanel } from './ui/settingsPanel.js';
+import { createSFX } from './audio/sfx.js';
 
 // ---------- 初始化 ----------
 const vehicle = new sim.Vehicle();
 const keyboard = createKeyboard();
 const { scene, camera, renderer, updateCamera, onResize } = createScene();
 const carMesh = createVehicleMesh();
-const hud = createHUD();
 const skidmarks = createSkidmarks(scene);
+
+// 音效引擎（AudioContext 将在首次用户手势时创建）
+const sfx = createSFX();
+
+// HUD：静音按钮回调切换静音状态
+const hud = createHUD(document.getElementById('hud-root'), {
+  onToggleMute: () => {
+    const muted = !sfx.isMuted();
+    sfx.setMuted(muted);
+    return muted;
+  },
+});
 
 // 赛道与计圈
 const track = createTrack();
@@ -36,8 +49,19 @@ track.applySpawn(vehicle); // 车辆出生在起跑线后方并对准赛道方�
 
 // 调参面板直接接收 sim 模块（内含 setTuning / getTuning），且不参与每帧更新
 createTuningPanel(sim, document.body, { setSkidLifetime: skidmarks.setSkidLifetime });
+// 按键设置面板（默认折叠，挂在 body 左上调参面板旁）
+createSettingsPanel(keyboard);
 
 scene.add(carMesh.group);
+
+// ---------- 首次用户交互：初始化 AudioContext（避免自动播放策略警告） ----------
+const initAudioOnce = () => {
+  sfx.init();
+  window.removeEventListener('keydown', initAudioOnce);
+  window.removeEventListener('pointerdown', initAudioOnce);
+};
+window.addEventListener('keydown', initAudioOnce);
+window.addEventListener('pointerdown', initAudioOnce);
 
 // ---------- 窗口 resize ----------
 window.addEventListener('resize', onResize);
@@ -52,7 +76,7 @@ function frame(now) {
   last = now;
   const nowSec = now / 1000;
 
-  // 1) 读取输入
+  // 1) 读取输入（捕获模式下 createSimInput 返回全 false，不会误触发游戏动作）
   const input = createSimInput(keyboard);
 
   // 2) 复位：车辆回 spawn、胎痕清空、计时器归零
@@ -71,24 +95,27 @@ function frame(now) {
   const state = vehicle.getVehicleState();
   lapTimer.update({ x: state.x, z: state.z }, nowSec);
 
-  // 5) 渲染同步
+  // 5) 音效：由车辆状态驱动，纯输出，不写回 sim
+  sfx.update(state, dt);
+
+  // 6) 渲染同步
   carMesh.sync(state, dt, scene);
 
-  // 6) 胎痕：漂移 / 回正期间且速度 > 15 km/h
+  // 7) 胎痕：漂移 / 回正期间且速度 > 15 km/h
   if ((state.state === 'drifting' || state.state === 'recovering') && state.speed > 15) {
     const { left, right } = carMesh.getRearWheelWorldPositions();
     skidmarks.emit(left, right, { now: nowSec, driftIntensity: state.charge / 100 });
   }
   skidmarks.update(nowSec);
 
-  // 7) 检查点高亮 + HUD
+  // 8) 检查点高亮 + HUD
   const lap = lapTimer.getState();
   trackMesh.highlightCheckpoint(lap.nextCheckpointIndex);
   updateCamera(state);
   hud.update(state, dt);
   hud.updateLap(lap);
 
-  // 8) 绘制
+  // 9) 绘制
   renderer.render(scene, camera);
 }
 

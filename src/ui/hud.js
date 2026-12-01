@@ -17,7 +17,7 @@ const STATE_TEXT = {
   recovering: 'recovering 回正中',
 };
 
-export function createHUD(root = document.getElementById('hud-root')) {
+export function createHUD(root = document.getElementById('hud-root'), options = {}) {
   const panel = document.createElement('div');
   panel.style.cssText = [
     'position:absolute',
@@ -33,7 +33,11 @@ export function createHUD(root = document.getElementById('hud-root')) {
     'transition:border-color 0.1s, box-shadow 0.1s',
   ].join(';');
   panel.innerHTML = `
-    <div style="font-size:16px;font-weight:700;margin-bottom:8px;letter-spacing:1px;">BLOCK DRIFT</div>
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+      <span style="font-size:16px;font-weight:700;letter-spacing:1px;">BLOCK DRIFT</span>
+      <button id="hud-mute-btn" title="静音/取消静音" style="font:12px system-ui;cursor:pointer;padding:2px 8px;
+        background:#2b3a52;color:#e8eefc;border:1px solid #4a6285;border-radius:5px;">🔊 音效</button>
+    </div>
     <div>速度：<span id="hud-speed" style="font-size:22px;font-weight:700;">0.0</span> km/h</div>
     <div>状态：<span id="hud-state" style="font-weight:700;">normal</span></div>
     <div style="margin-top:10px;">集气 <span id="hud-charge-label">0%</span></div>
@@ -65,6 +69,13 @@ export function createHUD(root = document.getElementById('hud-root')) {
   const elLapCurrent = panel.querySelector('#hud-lap-current');
   const elLapLast = panel.querySelector('#hud-lap-last');
   const elLapBest = panel.querySelector('#hud-lap-best');
+
+  // 静音按钮：点击时调用 main 传入的回调，并切换图标文字
+  const elMuteBtn = panel.querySelector('#hud-mute-btn');
+  elMuteBtn.addEventListener('click', () => {
+    const muted = options.onToggleMute ? options.onToggleMute() : false;
+    elMuteBtn.textContent = muted ? '🔇 静音' : '🔊 音效';
+  });
 
   // 退化路径用的状态跟踪（sim 暴露 boostWindowActive 时不用）
   let prevState = 'normal';

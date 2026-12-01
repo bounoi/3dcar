@@ -8,9 +8,13 @@
  *   因此本层把 ← 映射到 right:true（steerDir=-1 → yaw 减小 → 左转），
  *   → 映射到 left:true（steerDir=+1 → yaw 增大 → 右转），使按键与视觉一致。
  *
- * 本模块对外提供 createKeyboard()，返回 { isDown(code), consumePress(code) }。
+ * 本模块对外提供 createKeyboard()，返回 { isDown(code), consumePress(code), ... }。
  * main.js 再用 isDown/consumePress 组装 sim 输入对象。
+ *
+ * 漂移/氮气键位不再硬编码，改为从 keybindings.js 读取；
+ * 新增“捕获模式”：设置面板改键时，键盘不产出游戏动作，只回传按下的 code。
  */
+import { loadBindings, getActionForCode } from './keybindings.js';
 
 // 浏览器默认会用方向键和空格滚动页面；这些键必须 preventDefault。
 const PREVENT_DEFAULT_CODES = new Set([
@@ -22,9 +26,22 @@ export function createKeyboard() {
   const down = new Set();
   // consumePress 用的“本帧新按下”队列；按下沿只消费一次。
   const pendingPress = new Set();
+  // 当前键位配置（漂移/氮气可自定义）
+  let bindings = loadBindings();
+  // 捕获模式：改键时开启，键盘不产出游戏动作，只把 code 交给回调
+  let captureMode = false;
+  let onCaptureKey = null;
 
   const handleKeyDown = (event) => {
     if (PREVENT_DEFAULT_CODES.has(event.code)) event.preventDefault();
+
+    if (captureMode) {
+      // 捕获模式：不更新 down / pendingPress，避免触发游戏动作；
+      // 只把首次按下的 code 交给设置面板（忽略自动重复）。
+      if (!event.repeat && onCaptureKey) onCaptureKey(event.code);
+      return;
+    }
+
     // 忽略操作系统的按键自动重复：只在首次按下时入队 pressed 边沿。
     if (!down.has(event.code)) pendingPress.add(event.code);
     down.add(event.code);
@@ -62,6 +79,41 @@ export function createKeyboard() {
       return true;
     },
 
+    /** createSimInput 用：当前是否处于捕获模式 */
+    isCapturing() {
+      return captureMode;
+    },
+
+    /**
+     * 捕获模式：设置面板改键时调用。
+     * true 时键盘不输出任何游戏动作（isDown 仍可读旧状态，但不会更新），
+     * 所有 keydown 的 code 通过 callback 回传；Esc 也照常回传，由面板处理取消。
+     */
+    setCaptureMode(enabled, callback = null) {
+      captureMode = !!enabled;
+      onCaptureKey = callback;
+      if (captureMode) {
+        // 进入捕获时清空按键状态，防止改键瞬间残留的 Shift/Ctrl 继续触发漂移/氮气
+        down.clear();
+        pendingPress.clear();
+      }
+    },
+
+    /** 设置面板保存新配置后调用，让键盘层立即使用新映射 */
+    refreshBindings(newBindings) {
+      bindings = newBindings;
+    },
+
+    /** 供 createSimInput 查询某个 code 当前属于哪个动作 */
+    getActionForCode(code) {
+      return getActionForCode(code, bindings);
+    },
+
+    /** 当前键位配置（只读副本） */
+    getBindings() {
+      return { drift: [...bindings.drift], nitro: [...bindings.nitro] };
+    },
+
     /** 可选：页面销毁时解绑监听器 */
     dispose() {
       window.removeEventListener('keydown', handleKeyDown);
@@ -78,6 +130,18 @@ export function createKeyboard() {
  *   Shift 漂移，Ctrl 氮气（Space 给 Mac 替代），R 复位。
  */
 export function createSimInput(keyboard) {
+  // 捕获模式下不向游戏层输出任何动作（方向/加速也停），避免改键时误操作
+  if (keyboard.isCapturing && keyboard.isCapturing()) {
+    return {
+      accelerate: false, brake: false, left: false, right: false,
+      drift: false, nitro: false, reset: false,
+    };
+  }
+
+  // 漂移/氮气：遍历当前配置里的任意绑定键
+  const anyDown = (codes) => codes.some((code) => keyboard.isDown(code));
+  const bindings = keyboard.getBindings();
+
   return {
     accelerate: keyboard.isDown('ArrowUp') || keyboard.isDown('KeyW'),
     brake: keyboard.isDown('ArrowDown') || keyboard.isDown('KeyS'),
@@ -85,8 +149,8 @@ export function createSimInput(keyboard) {
     // ← 走 right 字段（steerDir=-1 → yaw 减小 → 视觉左转），→ 走 left 字段（+1 → 视觉右转）。
     left: keyboard.isDown('ArrowRight') || keyboard.isDown('KeyD'),
     right: keyboard.isDown('ArrowLeft') || keyboard.isDown('KeyA'),
-    drift: keyboard.isDown('ShiftLeft') || keyboard.isDown('ShiftRight'),
-    nitro: keyboard.isDown('ControlLeft') || keyboard.isDown('ControlRight') || keyboard.isDown('Space'),
+    drift: anyDown(bindings.drift),
+    nitro: anyDown(bindings.nitro),
     reset: keyboard.consumePress('KeyR'),
   };
 }

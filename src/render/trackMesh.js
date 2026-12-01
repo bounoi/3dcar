@@ -33,12 +33,19 @@ export function createTrackMesh(track, scene) {
     group.add(seg);
   }
 
-  // ---------- 护栏：两侧各一排低矮方块，沿路径方向 ----------
-  const railGeo = new THREE.BoxGeometry(0.3, 0.8, 1.0);
-  const railMats = [
-    new THREE.MeshStandardMaterial({ color: COLOR_RAIL_A, roughness: 0.6 }),
-    new THREE.MeshStandardMaterial({ color: COLOR_RAIL_B, roughness: 0.6 }),
-  ];
+  // ---------- 线性围栏（本轮替换原低矮方块护栏）----------
+  // 方案 1 + InstancedMesh：每路径段每侧 1 个细长 Box（厚 0.08、高 0.8、长度=段长），
+  // 首尾相接形成连续栏杆；2×n 个实例合并为 1 次 draw call。
+  // 碰撞仍由 sim/track.js 按 path + halfWidth 处理，render 层不参与。
+  const railGeo = new THREE.BoxGeometry(1, 0.8, 0.08); // 长度沿 X（实例按段长缩放），厚 0.08 沿 Z
+  const railMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5, metalness: 0.2 });
+  const railCount = n * 2;
+  const railMesh = new THREE.InstancedMesh(railGeo, railMat, railCount);
+  railMesh.instanceMatrix.setUsage(THREE.StaticDrawUsage);
+  const dummy = new THREE.Object3D();
+  const railColorA = new THREE.Color(COLOR_RAIL_A);
+  const railColorB = new THREE.Color(COLOR_RAIL_B);
+  let ri = 0;
   for (let i = 0; i < n; i++) {
     const a = path[i];
     const b = path[(i + 1) % n];
@@ -46,22 +53,67 @@ export function createTrackMesh(track, scene) {
     const dz = b.z - a.z;
     const len = Math.hypot(dx, dz);
     if (len < 0.01) continue;
-    const ux = dx / len, uz = dz / len;       // 前进方向
-    const nx = uz, nz = -ux;                   // 左侧法线（与 sim 的 right 反向）
-    const angle = -Math.atan2(dz, dx);
-    const stepCount = Math.max(1, Math.ceil(len / 4));
-    for (let s = 0; s < stepCount; s++) {
-      const t = (s + 0.5) / stepCount;
+    const ux = dx / len, uz = dz / len;
+    const nx = uz, nz = -ux;                       // 左侧法线
+    const angle = -Math.atan2(dz, dx);             // 局部 +X 对齐段方向
+    for (const side of [-1, 1]) {
+      dummy.position.set(
+        (a.x + b.x) / 2 + nx * side * (track.halfWidth + 0.08),
+        0.4,
+        (a.z + b.z) / 2 + nz * side * (track.halfWidth + 0.08),
+      );
+      dummy.rotation.set(0, angle, 0);
+      // 几何长度沿局部 X，按段长缩放并略加长以消除相邻段之间的缝隙
+      dummy.scale.set(len + 0.1, 1, 1);
+      dummy.updateMatrix();
+      railMesh.setMatrixAt(ri, dummy.matrix);
+      railMesh.setColorAt(ri, i % 2 === 0 ? railColorA : railColorB);
+      ri++;
+    }
+  }
+  railMesh.count = ri;
+  railMesh.instanceMatrix.needsUpdate = true;
+  if (railMesh.instanceColor) railMesh.instanceColor.needsUpdate = true;
+  railMesh.frustumCulled = false;
+  group.add(railMesh);
+
+  // 可选：每 9 米一根细立柱，增强“围栏”感（第二个 InstancedMesh，仍只 1 次 draw call）
+  const postGeo = new THREE.BoxGeometry(0.1, 0.9, 0.1);
+  const postMat = new THREE.MeshStandardMaterial({ color: 0x9fd8e8, roughness: 0.6 });
+  const postList = [];
+  for (let i = 0; i < n; i++) {
+    const a = path[i];
+    const b = path[(i + 1) % n];
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const len = Math.hypot(dx, dz);
+    if (len < 0.01) continue;
+    const ux = dx / len, uz = dz / len;
+    const nx = uz, nz = -ux;
+    const steps = Math.max(1, Math.floor(len / 9));
+    for (let s = 0; s <= steps; s++) {
+      const t = s / steps;
       const cx = a.x + dx * t;
       const cz = a.z + dz * t;
       for (const side of [-1, 1]) {
-        const rail = new THREE.Mesh(railGeo, railMats[(i + s) % 2]);
-        rail.position.set(cx + nx * side * (track.halfWidth + 0.15), 0.4, cz + nz * side * (track.halfWidth + 0.15));
-        rail.rotation.y = angle;
-        group.add(rail);
+        postList.push({
+          x: cx + nx * side * (track.halfWidth + 0.08),
+          z: cz + nz * side * (track.halfWidth + 0.08),
+        });
       }
     }
   }
+  const postMesh = new THREE.InstancedMesh(postGeo, postMat, postList.length);
+  postList.forEach((p, idx) => {
+    dummy.position.set(p.x, 0.45, p.z);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    postMesh.setMatrixAt(idx, dummy.matrix);
+  });
+  postMesh.instanceMatrix.needsUpdate = true;
+  postMesh.frustumCulled = false;
+  group.add(postMesh);
 
   // ---------- 检查点门：两根立柱 + 一根横梁 ----------
   const gateMats = track.checkpoints.map(() =>
