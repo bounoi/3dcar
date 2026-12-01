@@ -4,7 +4,9 @@
  * sim 层 normalizeInput 接受的字段（见 src/sim/vehicle.js）:
  *   accelerate / brake / left / right / drift / nitro / reset
  * steerDir = (left ? 1 : 0) - (right ? 1 : 0)
- *   即 left = yaw 增大 = 左转；right = yaw 减小 = 右转。
+ *   修复后约定：sim 中 yaw 增大 = 俯视顺时针 = 右转，yaw 减小 = 左转。
+ *   因此本层把 ← 映射到 right:true（steerDir=-1 → yaw 减小 → 左转），
+ *   → 映射到 left:true（steerDir=+1 → yaw 增大 → 右转），使按键与视觉一致。
  *
  * 本模块对外提供 createKeyboard()，返回 { isDown(code), consumePress(code) }。
  * main.js 再用 isDown/consumePress 组装 sim 输入对象。
@@ -79,9 +81,10 @@ export function createSimInput(keyboard) {
   return {
     accelerate: keyboard.isDown('ArrowUp') || keyboard.isDown('KeyW'),
     brake: keyboard.isDown('ArrowDown') || keyboard.isDown('KeyS'),
-    // sim 约定：left = yaw 增大 = 左转；right = yaw 减小 = 右转。
-    left: keyboard.isDown('ArrowLeft') || keyboard.isDown('KeyA'),
-    right: keyboard.isDown('ArrowRight') || keyboard.isDown('KeyD'),
+    // 方向修复：sim 中 yaw 增大 = 俯视顺时针 = 右转；
+    // ← 走 right 字段（steerDir=-1 → yaw 减小 → 视觉左转），→ 走 left 字段（+1 → 视觉右转）。
+    left: keyboard.isDown('ArrowRight') || keyboard.isDown('KeyD'),
+    right: keyboard.isDown('ArrowLeft') || keyboard.isDown('KeyA'),
     drift: keyboard.isDown('ShiftLeft') || keyboard.isDown('ShiftRight'),
     nitro: keyboard.isDown('ControlLeft') || keyboard.isDown('ControlRight') || keyboard.isDown('Space'),
     reset: keyboard.consumePress('KeyR'),
