@@ -8,14 +8,19 @@
 export const DEFAULT_BINDINGS = {
   drift: ['ShiftLeft', 'ShiftRight'],       // 漂移，默认左右 Shift 均可
   nitro: ['ControlLeft', 'ControlRight'],   // 氮气，默认左右 Ctrl 均可
+  boost: ['KeyW'],                          // 小喷触发键，默认 W（与加速键 W 重叠是设计允许）
 };
 
 const STORAGE_KEY = 'blockdrift.keybindings.v1';
 
-/** 核心保留键：这些键不能被自定义给漂移/氮气（否则破坏驾驶） */
+/**
+ * 核心保留键：这些键不能被自定义给 drift/nitro/boost（否则破坏驾驶）。
+ * 注意：KeyW 已从保留表移除——boost 默认就是 KeyW；
+ * 加速键 W 不在 keybindings 管理范围内，靠三者互斥检测（boost 占着 W 时 drift/nitro 不能设 W）。
+ */
 export const RESERVED_CODES = new Set([
   'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
-  'KeyW', 'KeyA', 'KeyS', 'KeyD',
+  'KeyA', 'KeyS', 'KeyD',
   'KeyR', 'Space', 'Escape',
 ]);
 
@@ -24,6 +29,7 @@ export function loadBindings() {
   const result = {
     drift: [...DEFAULT_BINDINGS.drift],
     nitro: [...DEFAULT_BINDINGS.nitro],
+    boost: [...DEFAULT_BINDINGS.boost],
   };
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -49,7 +55,7 @@ export function saveBindings(bindings) {
   }
 }
 
-/** 该 code 属于哪个动作（'drift' | 'nitro'），不属于则返回 null */
+/** 该 code 属于哪个动作（'drift' | 'nitro' | 'boost'），不属于则返回 null */
 export function getActionForCode(code, bindings) {
   for (const action of Object.keys(bindings)) {
     if (bindings[action].includes(code)) return action;

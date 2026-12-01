@@ -71,12 +71,21 @@ export function createKeyboard() {
     /**
      * 消费一次“新按下”边沿（keydown 且之前未按下）。
      * 返回 true 后该边沿被清除；自动重复不会重复触发。
-     * main.js 用它实现 R 复位与小喷所需的 ↑ 松开再按。
+     * main.js 用它实现 R 复位与小喷触发（消费 boost 键的按下沿）。
+     * 与 isDown(level 语义) 独立：持续按住键不会再次产生边沿。
      */
     consumePress(code) {
       if (!pendingPress.has(code)) return false;
       pendingPress.delete(code);
       return true;
+    },
+
+    /**
+     * 每帧末尾由 main.js 调用，清除本帧未被消费的按下边沿。
+     * 保证“窗口外按 W”不会残留到之后开窗时误触发小喷。
+     */
+    endFrame() {
+      pendingPress.clear();
     },
 
     /** createSimInput 用：当前是否处于捕获模式 */
@@ -109,9 +118,13 @@ export function createKeyboard() {
       return getActionForCode(code, bindings);
     },
 
-    /** 当前键位配置（只读副本） */
+    /** 当前键位配置（只读副本，含 boost） */
     getBindings() {
-      return { drift: [...bindings.drift], nitro: [...bindings.nitro] };
+      return {
+        drift: [...bindings.drift],
+        nitro: [...bindings.nitro],
+        boost: [...(bindings.boost || ['KeyW'])], // 兼容旧 localStorage 配置（无 boost 字段）
+      };
     },
 
     /** 可选：页面销毁时解绑监听器 */

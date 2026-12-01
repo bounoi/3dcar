@@ -10,6 +10,7 @@
  * 若该字段不存在则退化为“state 从 recovering 切回 normal 的瞬间自行计时 200ms”。
  */
 import { VEHICLE_PARAMS } from '../sim/vehicle.js';
+import { formatKeyName } from '../input/keybindings.js';
 
 const STATE_TEXT = {
   normal: 'normal 正常',
@@ -82,7 +83,7 @@ export function createHUD(root = document.getElementById('hud-root'), options = 
   let fallbackWindowUntil = -Infinity;
   let perfNow = 0;
 
-  function update(state, dt = 0) {
+  function update(state, dt = 0, boostKey = 'KeyW') {
     perfNow += dt;
 
     // ---------- 速度 ----------
@@ -113,7 +114,8 @@ export function createHUD(root = document.getElementById('hud-root'), options = 
       windowActive = perfNow <= fallbackWindowUntil;
     }
     if (windowActive) {
-      elBoostWindow.textContent = '小喷窗口 按↑';
+      // 文案动态读取当前 boost 键名（默认 KeyW → “按W”）
+      elBoostWindow.textContent = `小喷窗口 按${formatKeyName(boostKey)}`;
       elBoostWindow.style.borderColor = '#69f0ae';
       elBoostWindow.style.color = '#69f0ae';
       elBoostWindow.style.background = 'rgba(105,240,174,0.12)';

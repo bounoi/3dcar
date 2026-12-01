@@ -167,6 +167,8 @@ function normalizeInput(raw) {
     drift: on('drift', 'shift'),
     nitro: on('nitro', 'ctrl'),
     reset: on('reset'),
+    // 小喷触发：外部传入的边沿信号（按下 boost 键的那一帧为 true）
+    smallBoostPressed: !!r.smallBoostPressed,
   };
 }
 
@@ -205,7 +207,6 @@ export class Vehicle {
     this.time = 0;                  // 仿真累计时间 (s)，用于小喷窗口判定
     this.driftDir = 0;              // 进入漂移时的方向：+1 左，-1 右
     this.boostWindowStart = -Infinity; // 最近一次 recovering → normal 的时刻
-    this.accelReleasedInWindow = false;
 
     this.slipAngle = 0;
     this._speedMultiplier = 1;
@@ -231,8 +232,7 @@ export class Vehicle {
     const input = normalizeInput(rawInput);
 
     // ---------- 按键边沿检测 ----------
-    const accelPressed = input.accelerate && !this.prevAccelerate;
-    const accelReleased = !input.accelerate && this.prevAccelerate;
+    // 小喷改为读取外部传入的 smallBoostPressed 边沿（W 等 boost 键的按下沿）。
     const nitroPressed = input.nitro && !this.prevNitro;
     const resetPressed = input.reset && !this.prevReset;
     this.prevAccelerate = input.accelerate;
@@ -275,31 +275,25 @@ export class Vehicle {
       // 规则 2：夹角 < alignThreshold 才算回正完成
       if (Math.abs(slipAngle) < tuning.alignThreshold || baseSpeed < tuning.minAlignSpeed) {
         this.state = 'normal';
-        // 规则 3：记录小喷窗口起点
+        // 规则 3：记录小喷窗口起点（位置与条件不变）
         this.boostWindowStart = this.time;
-        this.accelReleasedInWindow = !input.accelerate;
         this.driftDir = 0;
       }
     }
 
     // ====================================================================
-    // 规则 3：小喷窗口 —— boostWindowStart 后 200ms 内“松开再按 ↑”
+    // 规则 3：小喷窗口 —— boostWindowStart 后 smallBoostWindow 内按下 boost 键（W）
+    // 窗口起点/时长不变，仅把触发源从“松开再按 ↑”改为外部传入的按下沿。
     // ====================================================================
     const windowOpen =
       this.state === 'normal' &&
       this.time >= this.boostWindowStart &&
       this.time - this.boostWindowStart <= tuning.smallBoostWindow;
 
-    if (windowOpen) {
-      if (accelReleased) this.accelReleasedInWindow = true;
-      if (accelPressed && this.accelReleasedInWindow) {
-        this.smallBoostTimer = tuning.smallBoostDuration;
-        this.accelReleasedInWindow = false;
-        this.boostWindowStart = -Infinity; // 防止同一窗口重复触发
-        this.lastEvent = 'smallBoost';
-      }
-    } else {
-      this.accelReleasedInWindow = false;
+    if (windowOpen && input.smallBoostPressed) {
+      this.smallBoostTimer = tuning.smallBoostDuration;
+      this.boostWindowStart = -Infinity; // 防止同一窗口重复触发
+      this.lastEvent = 'smallBoost';
     }
 
     // ====================================================================

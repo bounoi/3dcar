@@ -79,6 +79,13 @@ function frame(now) {
   // 1) 读取输入（捕获模式下 createSimInput 返回全 false，不会误触发游戏动作）
   const input = createSimInput(keyboard);
 
+  // 小喷：按下 boost 键（默认 W）的边沿信号。
+  // W 的双重语义：isDown('KeyW') 仍作为加速（level），此处 consumePress 取“新按下”沿（edge），
+  // 两者独立——持续按住 W 不会重复产生边沿，不会自动小喷。
+  const bindings = keyboard.getBindings();
+  const boostKey = bindings.boost[0] || 'KeyW';
+  const smallBoostPressed = keyboard.consumePress(boostKey);
+
   // 2) 复位：车辆回 spawn、胎痕清空、计时器归零
   if (input.reset) {
     vehicle.reset();
@@ -86,7 +93,7 @@ function frame(now) {
     skidmarks.clear();
     lapTimer.reset();
   }
-  vehicle.step(dt, { ...input, reset: false });
+  vehicle.step(dt, { ...input, reset: false, smallBoostPressed });
 
   // 3) 赛道碰撞：撞墙被挡回并失速（sim 纯逻辑，改 vehicle 的位置/速度）
   track.resolveCollision(vehicle);
@@ -112,11 +119,14 @@ function frame(now) {
   const lap = lapTimer.getState();
   trackMesh.highlightCheckpoint(lap.nextCheckpointIndex);
   updateCamera(state);
-  hud.update(state, dt);
+  hud.update(state, dt, boostKey); // 小喷窗口提示显示当前 boost 键名
   hud.updateLap(lap);
 
   // 9) 绘制
   renderer.render(scene, camera);
+
+  // 10) 帧末：清除本帧未被消费的按下边沿，防止窗口外按键残留到后续误触发
+  keyboard.endFrame();
 }
 
 requestAnimationFrame(frame);

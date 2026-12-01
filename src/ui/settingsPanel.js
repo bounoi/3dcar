@@ -13,8 +13,8 @@ import {
   formatKeyName,
 } from '../input/keybindings.js';
 
-const ACTION_LABELS = { drift: '漂移', nitro: '氮气' };
-const ACTION_ORDER = ['drift', 'nitro'];
+const ACTION_LABELS = { drift: '漂移', nitro: '氮气', boost: '小喷' };
+const ACTION_ORDER = ['drift', 'nitro', 'boost'];
 
 /** 显示某动作当前绑定（多个键用 / 分隔） */
 function displayBindings(codes) {
