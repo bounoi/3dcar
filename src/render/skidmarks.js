@@ -16,7 +16,13 @@ import * as THREE from 'three';
 export const SKID_CAPACITY = 600;          // 总容量（左右各 300）
 export const SKID_LIFETIME = 4.0;          // 默认生命周期（秒），可在调参面板中修改
 export const SKID_WIDTH = 0.25;            // 段宽（米）
-export const SKID_Y = 0.02;                // 抬升高度（米）
+// 最小段长（米）：只用于避免零长度实例；位移不足时【保留 last 累积到下一帧】，
+// 绝不能丢弃这段位移，否则低速/高转向速率时会出现断缝。
+export const MIN_SEGMENT_LENGTH = 0.08;
+// 抬升高度（米）：路面 Box 高 0.1、中心 y=0.05 → 顶面 y=0.10；
+// 胎痕必须高于 0.10 才不会被路面遮住（原 0.02 会把胎痕埋在路面下方，看不见）。
+// 测试平面地图的地面在 y=-0.01，0.12 同样在其上方。
+export const SKID_Y = 0.12;
 
 const HIDDEN_SCALE = new THREE.Vector3(0, 0, 0);
 
@@ -28,12 +34,18 @@ export function createSkidmarks(scene) {
   const material = new THREE.MeshBasicMaterial({
     color: 0x1a1a1a,
     transparent: false,
-    depthWrite: false,
+    // 关键：必须写深度，否则后续渲染的路面会直接盖掉胎痕
+    // （路面 Box 顶面 y=0.10，胎痕 y=0.12，本应可见；但 depthWrite=false 时
+    //  胎痕不写深度缓冲，后画的路面不受深度测试阻挡，就把胎痕覆盖了）。
+    depthWrite: true,
   });
 
   const mesh = new THREE.InstancedMesh(geometry, material, SKID_CAPACITY);
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   mesh.frustumCulled = false; // 实例矩阵频繁变动，关掉视锥剔除避免闪烁
+  // 关键：强制在路面之后渲染（路面 renderOrder 默认 0）。
+  // 双保险：即使将来有材质排序变化，胎痕也始终画在路面之上。
+  mesh.renderOrder = 10;
   scene.add(mesh);
   const group = mesh; // 对外暴露（main.js 用它加入 scene 的场景已 add）
 
@@ -102,14 +114,22 @@ export function createSkidmarks(scene) {
   }
 
   /**
+   * 开始一条新痕迹：清掉上一次漂移残留的 last 位置。
+   * 必须由 main.js 在“进入 drifting 的那一帧”调用一次，
+   * 否则会从上次漂移终点连出一条横跨赛道的长直线（或触发误判）。
+   */
+  function beginTrail() {
+    for (const lane of lanes) lane.last = null;
+  }
+
+  /**
    * emit(leftPos, rightPos)
    * @param {THREE.Vector3} leftPos  左后轮世界坐标
    * @param {THREE.Vector3} rightPos 右后轮世界坐标
    * @param {object} [opts] { now, driftIntensity }
-   *   now 默认 performance.now()/1000；driftIntensity 0..1 仅影响颜色深浅
    *
-   * 注意：本函数只负责“写入一段”，是否达到 0.15m 间距由调用方（main.js）判定，
-   * 这里内部用 lane.last 保存上一帧位置以形成连续痕迹。
+   * 位移不足 MIN_SEGMENT_LENGTH 时【不更新 lane.last】——让位移累积到下一帧，
+   * 直到足够长才写一段。这样无论车速快慢、转向速率怎么调，痕迹都连续无断缝。
    */
   function emit(leftPos, rightPos, opts = {}) {
     const now = opts.now ?? performance.now() / 1000;
@@ -118,13 +138,16 @@ export function createSkidmarks(scene) {
     for (let laneIndex = 0; laneIndex < 2; laneIndex++) {
       const lane = lanes[laneIndex];
       const curr = laneIndex === 0 ? leftPos : rightPos;
-      if (lane.last) {
-        const dx = curr.x - lane.last.x;
-        const dz = curr.z - lane.last.z;
-        // 距离阈值 0.15m：低速/停车时不堆积极短段
-        if (Math.hypot(dx, dz) <= 0.15) continue;
-        writeSegment(laneIndex, lane.last, curr, now, intensity);
+      if (!lane.last) {
+        lane.last = curr.clone();
+        continue;
       }
+      const dx = curr.x - lane.last.x;
+      const dz = curr.z - lane.last.z;
+      const d = Math.hypot(dx, dz);
+      // 位移太小：保留起点，等累积够了再一次性写出（关键：不能更新 last）
+      if (d < MIN_SEGMENT_LENGTH) continue;
+      writeSegment(laneIndex, lane.last, curr, now, intensity);
       // 用 clone 保存，避免调用方复用同一个 Vector3 对象
       lane.last = curr.clone();
     }
@@ -174,5 +197,5 @@ export function createSkidmarks(scene) {
     if (Number.isFinite(seconds) && seconds > 0) currentLifetime = seconds;
   }
 
-  return { group, emit, update, clear, setSkidLifetime };
+  return { group, emit, update, clear, beginTrail, setSkidLifetime };
 }

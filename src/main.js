@@ -105,6 +105,7 @@ window.addEventListener('resize', onResize);
 
 // ---------- 主循环 ----------
 let last = performance.now();
+let wasDrifting = false; // 上一次的漂移状态，用于检测“进入漂移”的上升沿
 
 function frame(now) {
   requestAnimationFrame(frame);
@@ -141,8 +142,12 @@ function frame(now) {
   // 6) 渲染同步
   carMesh.sync(state, dt, scene);
 
-  // 7) 胎痕
-  if ((state.state === 'drifting' || state.state === 'recovering') && state.speed > 15) {
+  // 7) 胎痕：进入漂移的那一帧重置轨迹起点，避免与上一条痕迹连成长直线
+  const driftingNow = state.state === 'drifting' || state.state === 'recovering';
+  if (driftingNow && !wasDrifting) skidmarks.beginTrail();
+  wasDrifting = driftingNow;
+
+  if (driftingNow && state.speed > 15) {
     const { left, right } = carMesh.getRearWheelWorldPositions();
     skidmarks.emit(left, right, { now: nowSec, driftIntensity: state.charge / 100 });
   }
