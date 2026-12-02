@@ -6,7 +6,8 @@ import { MAPS, DEFAULT_MAP_ID } from '../sim/maps.js';
 
 export function createMapSelector(onChange, root = document.getElementById('hud-root')) {
   const wrap = document.createElement('div');
-  wrap.style.cssText = 'position:absolute;top:16px;right:272px;z-index:11;'
+  // #hud-root 设了 pointer-events:none，交互控件必须显式恢复 auto，否则点击穿透到 canvas
+  wrap.style.cssText = 'position:absolute;top:16px;right:272px;z-index:11;pointer-events:auto;'
     + 'background:rgba(16,16,24,0.82);padding:6px 8px;border-radius:8px;'
     + 'border:1px solid rgba(120,140,180,0.6);font:12px system-ui;color:#eef3ff;';
 

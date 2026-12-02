@@ -4,8 +4,11 @@
  * 节点图：
  *   漂移：白噪声 Buffer(循环) → BiquadFilter(bandpass) → Gain → destination
  *   氮气：锯齿波 Osc(90→160Hz) + 高通白噪声 → Gain → destination
+ *   小喷：一次性噪声脉冲 → 扫频 bandpass → 包络 Gain → destination
+ *         （检测 smallBoostActive 的上升沿触发，短促“咻”声，~0.45s）
  *
- * 平滑：所有音量变化用 gain.setTargetAtTime(target, now, 0.05)，避免爆音。
+ * 平滑：持续音用 gain.setTargetAtTime(target, now, 0.05)；小喷用一次性
+ *       attack/decay 包络，避免爆音。
  * 初始化：init() 幂等，必须在用户手势（keydown/pointerdown）后调用，
  *         若 AudioContext 为 suspended 则 resume()，避免自动播放策略警告。
  */
@@ -25,7 +28,10 @@ export function createSFX() {
   let driftFilter = null;
   let nitroGain = null;
   let nitroOsc = null;
-  let noiseSources = []; // 所有 BufferSource，dispose 时统一 stop
+  let noiseBuffer = null;            // 复用同一段白噪声（漂移/氮气/小喷共用）
+  let noiseSources = [];             // 循环噪声源，dispose 时统一 stop
+  let tinySources = new Set();       // 一次性噪声源（小喷），播放结束自动移除
+  let prevSmallBoostActive = false;  // 小喷上升沿检测
 
   /** 首次用户交互时调用；重复调用安全 */
   function init() {
@@ -37,7 +43,7 @@ export function createSFX() {
     if (!AudioCtx) return; // 浏览器不支持则静默降级
     ctx = new AudioCtx();
 
-    const noiseBuffer = makeNoiseBuffer(ctx, 2);
+    noiseBuffer = makeNoiseBuffer(ctx, 2);
 
     // ---------- 漂移：噪声 → 带通 → Gain ----------
     const driftNoise = ctx.createBufferSource();
@@ -80,6 +86,42 @@ export function createSFX() {
   }
 
   /**
+   * 小喷：一次性噪声脉冲 + 扫频带通（600→2200Hz），短促“咻”声。
+   * 节点用完即在 onended 里断开，不常驻、不泄漏。
+   */
+  function playSmallBoost() {
+    if (!ctx || muted) return;
+    const now = ctx.currentTime;
+    const DUR = 0.45;
+
+    const src = ctx.createBufferSource();
+    src.buffer = noiseBuffer;
+    src.loop = true;
+
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.value = 1.4;
+    bp.frequency.setValueAtTime(600, now);
+    bp.frequency.exponentialRampToValueAtTime(2200, now + DUR * 0.7);
+
+    const g = ctx.createGain();
+    // 包络：快速 attack → 指数衰减到 0，避免爆音
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(0.5, now + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + DUR);
+
+    src.connect(bp).connect(g).connect(ctx.destination);
+    src.start(now);
+    src.stop(now + DUR);
+
+    tinySources.add(src);
+    src.onended = () => {
+      try { src.disconnect(); bp.disconnect(); g.disconnect(); } catch {}
+      tinySources.delete(src);
+    };
+  }
+
+  /**
    * 每帧调用：根据车辆状态平滑调整增益与频率。
    * @param {object} state getVehicleState() 的快照
    * @param {number} dt 本帧秒数（本实现未用到，保留参数以对齐接口）
@@ -110,6 +152,11 @@ export function createSFX() {
       freq = 90 + progress * 70;              // 90→160Hz
     }
     nitroOsc.frequency.setTargetAtTime(freq, now, 0.05);
+
+    // ---------- 小喷：仅在 smallBoostActive 上升沿触发一次 ----------
+    const boostActive = !!state.smallBoostActive;
+    if (boostActive && !prevSmallBoostActive) playSmallBoost();
+    prevSmallBoostActive = boostActive;
   }
 
   function setMuted(value) {
@@ -134,10 +181,16 @@ export function createSFX() {
       try { src.stop(); } catch {}
       try { src.disconnect(); } catch {}
     }
+    for (const src of tinySources) {
+      try { src.stop(); } catch {}
+      try { src.disconnect(); } catch {}
+    }
+    tinySources.clear();
     try { nitroOsc?.stop(); } catch {}
     try { ctx?.close(); } catch {}
     ctx = null;
     noiseSources = [];
+    prevSmallBoostActive = false;
   }
 
   return { init, update, setMuted, isMuted, dispose };

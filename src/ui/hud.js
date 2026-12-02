@@ -20,6 +20,7 @@ const STATE_TEXT = {
 
 export function createHUD(root = document.getElementById('hud-root'), options = {}) {
   const panel = document.createElement('div');
+  // #hud-root 设了 pointer-events:none；面板整体不拦截鼠标，但内部静音按钮单独恢复 auto
   panel.style.cssText = [
     'position:absolute',
     'top:16px',
@@ -36,7 +37,7 @@ export function createHUD(root = document.getElementById('hud-root'), options = 
   panel.innerHTML = `
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
       <span style="font-size:16px;font-weight:700;letter-spacing:1px;">BLOCK DRIFT</span>
-      <button id="hud-mute-btn" title="静音/取消静音" style="font:12px system-ui;cursor:pointer;padding:2px 8px;
+      <button id="hud-mute-btn" title="静音/取消静音" style="pointer-events:auto;font:12px system-ui;cursor:pointer;padding:2px 8px;
         background:#2b3a52;color:#e8eefc;border:1px solid #4a6285;border-radius:5px;">🔊 音效</button>
     </div>
     <div>速度：<span id="hud-speed" style="font-size:22px;font-weight:700;">0.0</span> km/h</div>
