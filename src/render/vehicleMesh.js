@@ -1,9 +1,8 @@
 /**
- * 方块化大脚雷诺外观：全部由 BoxGeometry 拼装，零外部模型/贴图。
+ * 方块化大脚雷诺外观（雷诺经典蓝）：BoxGeometry + 多边形轮胎，零外部模型/贴图。
  *
  * 坐标约定（与 sim 对齐，见 src/sim/vehicle.js）：
- *   - 车头局部方向为 +X（sim 中 forward = (cos yaw, sin yaw)，yaw=0 → +X）。
- *   - 车宽沿 Z，y 向上；group 原点在车辆水平中心、地面高度 y=0。
+ *   - 车头局部 +X，车宽沿 Z，y 向上；group 原点在车辆水平中心、地面高度 y=0。
  *   - group.rotation.y = -state.yaw（Three 绕 Y 角 θ 把 +X 映到 (cosθ,0,-sinθ)，
  *     取 θ=-yaw 才等于 sim 的 forward=(cos yaw, sin yaw)）。
  *
@@ -12,100 +11,128 @@
  */
 import * as THREE from 'three';
 
-// ---------- 配色：钢铁 + 深黑 + 亮色点缀 ----------
-const COLOR_BODY = 0x5c6168;       // 深枪灰：比亮钢铁灰更厚重，避免与护栏撞色
-const COLOR_DARK = 0x1a1a1a;       // 轮胎 / 侧裙 / 驾驶舱 / 喷口：深黑
-const COLOR_DARK2 = 0x242424;      // 前铲 / 喷口壳：略亮的深灰
-const COLOR_SILVER = 0xb0b5bd;     // 轮毂 / 喷口银边：金属银
-const COLOR_GLASS = 0x9fb4c4;      // 风挡反光：浅蓝灰（不透明）
-const COLOR_HEADLIGHT = 0xffcc00;  // 车灯：亮黄（emissive）
-const COLOR_NITRO = 0x4fc3ff;      // 氮气：亮蓝
-const COLOR_SMALL = 0xffe45e;      // 小喷：亮黄
+// ---------- 配色：雷诺经典蓝 + 深黑 + 亮色点缀 ----------
+const COLOR_BODY = 0x0f3fa8;       // 雷诺宝蓝（偏深的“油漆蓝”），金属漆质感
+const COLOR_BODY_DARK = 0x0d3a8c;  // 鼻锥/驾驶舱：略深蓝，避免整车一个平色块
+const COLOR_DARK = 0x1a1a1a;       // 轮胎 / 侧裙 / 驾驶舱 / 喷口 / 立柱
+const COLOR_DARK2 = 0x242424;      // 前铲 / 喷口壳
+const COLOR_SILVER = 0xb0b5bd;     // 方块轮毂 / 喷口银边
+const COLOR_GLASS = 0x9fb4c4;      // 风挡反光
+const COLOR_HEADLIGHT = 0xffcc00;  // 车灯（emissive）
+const COLOR_NITRO = 0x4fc3ff;      // 氮气亮蓝
+const COLOR_SMALL = 0xffe45e;      // 小喷亮黄
 
-// ---------- 几何布局常量（供 sync 与 getRearWheelWorldPositions 共用）----------
-const WHEEL_R = 0.475;             // 轮胎半径（Box 半高），直径 0.95m ≥ 车身高 0.45 的 2 倍
-const WHEEL_X = 1.15;              // 轮轴距中心（前后轴 ±1.15 → 轴距 2.3m）
-const WHEEL_Z = 0.92;              // 轮距中心（左右 ±0.92 → 轮距 1.84m）
-const REAR_CONTACT_Y = 0;          // 后轮接地点高度（轮胎中心 y − 半径 = 0）
-const FLAME_Z = [-0.81, -0.27, 0.27, 0.81]; // 四喷口横向一字排开的 z 坐标
+// ---------- 几何常量 ----------
+export const POLYGON_SIDES = 10;   // 轮胎多边形边数（10 边，可在 8–12 间微调）
+const WHEEL_R = 0.475;             // 轮胎半径（保持原有大脚尺寸：直径 0.95m）
+const WHEEL_W = 0.55 * 1.05;       // 轮胎宽度（轴向厚度，略加宽增强越野感）
+const WHEEL_X = 1.15;              // 前后轴 ±1.15（轴距 2.3m）
+const WHEEL_Z = 0.92;              // 左右轮距 ±0.92
+const REAR_CONTACT_Y = 0;          // 后轮接地点 y = 轮心 y(0.475) − 半径(0.475) = 0
+const NOZZLE_Z = [-0.45, 0.45];    // 2×2 喷口：左右两列
+const NOZZLE_Y = [1.00, 0.75];     // 2×2 喷口：上排 / 下排
 
 export function createVehicleMesh() {
   const group = new THREE.Group();
 
-  // 材质集中创建（同色部件共享材质，减少资源）
-  const matBody = new THREE.MeshStandardMaterial({ color: COLOR_BODY, roughness: 0.45, metalness: 0.7 });
+  // 材质集中创建（共享材质，减少资源）
+  const matBody = new THREE.MeshStandardMaterial({ color: COLOR_BODY, roughness: 0.4, metalness: 0.55 });
+  const matBodyDark = new THREE.MeshStandardMaterial({ color: COLOR_BODY_DARK, roughness: 0.4, metalness: 0.55 });
   const matDark = new THREE.MeshStandardMaterial({ color: COLOR_DARK, roughness: 0.95, metalness: 0.05 });
   const matDark2 = new THREE.MeshStandardMaterial({ color: COLOR_DARK2, roughness: 0.8, metalness: 0.15 });
-  const matSilver = new THREE.MeshStandardMaterial({ color: COLOR_SILVER, roughness: 0.3, metalness: 0.8 });
+  const matSilver = new THREE.MeshStandardMaterial({ color: COLOR_SILVER, roughness: 0.25, metalness: 0.85 });
   const matGlass = new THREE.MeshStandardMaterial({ color: COLOR_GLASS, roughness: 0.25, metalness: 0.3 });
   const matLight = new THREE.MeshStandardMaterial({ color: COLOR_HEADLIGHT, emissive: COLOR_HEADLIGHT, emissiveIntensity: 0.9 });
   const matFlame = new THREE.MeshBasicMaterial({ color: COLOR_NITRO, transparent: true, opacity: 0.9 });
 
-  const addBox = (geo, mat, x, y, z, rotateZ = 0) => {
+  // 辅助：添加 Box；rotZ/rotY/rotX 为可选旋转弧度
+  const addBox = (geo, mat, x, y, z, rotZ = 0, rotY = 0, rotX = 0) => {
     const m = new THREE.Mesh(geo, mat);
     m.position.set(x, y, z);
-    if (rotateZ) m.rotation.z = rotateZ;
+    if (rotZ) m.rotation.z = rotZ;
+    if (rotY) m.rotation.y = rotY;
+    if (rotX) m.rotation.x = rotX;
     group.add(m);
     return m;
   };
 
   // ====================================================================
-  // 1) 超大越野轮胎 + 金属轮毂（大脚雷诺的灵魂）
-  //    轮胎 Box 0.95×0.95×0.55（直径 0.95m，宽 0.55m ≥ 0.45m）
+  // 1) 多边形越野轮胎 + 方形金属轮毂
+  //    CylinderGeometry 默认轴为 Y；本项目车宽沿 Z，故绕 X 轴旋转 90° 使轴向沿 Z
+  //    （即左右方向），与旧版 Box 轮胎“厚度沿 Z、圆面在 X-Y”的朝向一致。
   // ====================================================================
-  const tireGeo = new THREE.BoxGeometry(0.95, 0.95, 0.55);
-  const hubGeo = new THREE.BoxGeometry(0.55, 0.55, 0.04);
+  const tireGeo = new THREE.CylinderGeometry(WHEEL_R, WHEEL_R, WHEEL_W, POLYGON_SIDES, 1);
+  const hubGeo = new THREE.BoxGeometry(WHEEL_R * 1.1, WHEEL_R * 1.1, 0.06);
+  const hubOffset = WHEEL_W / 2 + 0.03; // 贴到轮胎外侧面上（半胎宽 + 半轮毂厚）
   for (const x of [WHEEL_X, -WHEEL_X]) {
     for (const side of [1, -1]) { // +1 左(+Z)，-1 右(-Z)
       const z = side * WHEEL_Z;
-      addBox(tireGeo, matDark, x, WHEEL_R, z);
-      // 轮毂贴在轮胎外侧：外侧 z = 轮心 z + side×(轮胎半宽 0.275 + 轮毂半厚 0.02)
-      addBox(hubGeo, matSilver, x, WHEEL_R, z + side * 0.295);
+      const tire = new THREE.Mesh(tireGeo, matDark);
+      tire.position.set(x, WHEEL_R, z);
+      tire.rotation.x = Math.PI / 2; // 轴向 Y → Z（左右方向）
+      group.add(tire);
+      // 方块轮毂：与多边形轮胎形成“工业混合风”
+      addBox(hubGeo, matSilver, x, WHEEL_R, z + side * hubOffset);
     }
   }
 
   // ====================================================================
-  // 2) 宽体钢铁车身 + 侧裙 + 前铲
+  // 2) 宽体车身：主体 + 装甲上层（增厚）+ 侧裙 + 前铲
   // ====================================================================
   addBox(new THREE.BoxGeometry(3.2, 0.45, 1.9), matBody, 0, 0.78, 0);
+  // 装甲上层：宽 1.9×0.92=1.748，高 0.2，顶面 1.205；主体顶面 1.005，中心 1.105
+  addBox(new THREE.BoxGeometry(3.1, 0.2, 1.748), matBody, 0, 1.105, 0);
   for (const side of [1, -1]) {
-    addBox(new THREE.BoxGeometry(2.8, 0.2, 0.1), matDark, -0.1, 0.58, side * 0.99);
+    addBox(new THREE.BoxGeometry(2.8, 0.26, 0.1), matDark, -0.1, 0.60, side * 0.99);
   }
-  addBox(new THREE.BoxGeometry(0.4, 0.12, 1.8), matDark2, 1.75, 0.42, 0); // 前铲：车头下方略前伸
+  addBox(new THREE.BoxGeometry(0.4, 0.14, 1.8), matDark2, 1.75, 0.42, 0); // 前铲：车头下方略前伸
 
   // ====================================================================
-  // 3) 硬朗车头（前低后高的楔形）+ 驾驶舱 + 风挡 + 车灯
+  // 3) 硬朗车头 + 车头侧翼 + 驾驶舱 + 风挡 + 车灯
   // ====================================================================
-  // 鼻锥：绕 Z 轴微倾 -0.08 rad，使前端(x大)略低，形成攻击姿态
-  addBox(new THREE.BoxGeometry(0.8, 0.3, 1.6), matBody, 1.35, 0.70, 0, -0.08);
-  addBox(new THREE.BoxGeometry(1.4, 0.35, 1.1), matDark, -0.25, 1.16, 0);            // 驾驶舱
-  addBox(new THREE.BoxGeometry(0.1, 0.22, 0.95), matGlass, 0.42, 1.30, 0);            // 风挡反光面
+  // 鼻锥：绕 Z 轴微倾 -0.08 rad，使前端(x大)略低，形成前低后高姿态
+  addBox(new THREE.BoxGeometry(0.8, 0.3, 1.6), matBodyDark, 1.35, 0.72, 0, -0.08);
+  // 车头两侧伸出式侧翼：绕 Y 轴 ±20°（约 0.35rad），左右镜像。
+  // Three 中 rotY=+θ 把 +X 转向 -Z，所以左翼(+Z)取 -θ，右翼(-Z)取 +θ。
+  const wingAngle = 0.35;
   for (const side of [1, -1]) {
-    addBox(new THREE.BoxGeometry(0.08, 0.15, 0.22), matLight, 1.72, 0.86, side * 0.55); // 车灯
+    addBox(new THREE.BoxGeometry(0.9, 0.08, 0.25), matBody, 1.05, 0.95, side * 1.05, 0, -side * wingAngle);
+    addBox(new THREE.BoxGeometry(0.9, 0.03, 0.25), matDark, 1.05, 0.895, side * 1.05, 0, -side * wingAngle); // 黑色下沿
+  }
+  // 驾驶舱上移到装甲上层顶面(1.205)之上：中心 1.205 + 0.175 = 1.38
+  addBox(new THREE.BoxGeometry(1.4, 0.35, 1.1), matBodyDark, -0.25, 1.38, 0);
+  addBox(new THREE.BoxGeometry(0.1, 0.22, 0.95), matGlass, 0.42, 1.52, 0);   // 风挡反光面
+  for (const side of [1, -1]) {
+    addBox(new THREE.BoxGeometry(0.08, 0.15, 0.22), matLight, 1.72, 0.86, side * 0.55); // 车灯（侧翼在外侧不遮挡）
   }
 
   // ====================================================================
-  // 4) 一字并列四喷口：每口 = 黑色喷口壳 + 金属银边 + 焰芯
-  //    焰芯默认缩放 0 隐藏；sync 中按氮气/小喷状态统一切换颜色与缩放。
+  // 4) 四喷口 2×2 布局（上二下二）：每口 = 黑壳 + 银边 + 焰芯
+  //    列 z=±0.45（距中轴 0.45m），行 y=1.00(上)/0.75(下)，行距 0.25m。
+  //    焰芯默认缩放 0 隐藏，sync 中四者同步切换颜色/闪烁/放大。
   // ====================================================================
-  const nozzleShellGeo = new THREE.BoxGeometry(0.15, 0.22, 0.22);
-  const nozzleRimGeo = new THREE.BoxGeometry(0.04, 0.26, 0.26);
-  const flameCoreGeo = new THREE.BoxGeometry(0.05, 0.14, 0.14); // 焰芯沿 -X 向外喷
+  const nozzleShellGeo = new THREE.BoxGeometry(0.14, 0.2, 0.2);
+  const nozzleRimGeo = new THREE.BoxGeometry(0.04, 0.24, 0.24);
+  const flameCoreGeo = new THREE.BoxGeometry(0.05, 0.13, 0.13); // 焰芯沿 -X 向外喷
   const flames = [];
-  for (const z of FLAME_Z) {
-    addBox(nozzleShellGeo, matDark2, -1.64, 0.72, z);  // 喷口壳
-    addBox(nozzleRimGeo, matSilver, -1.73, 0.72, z);   // 喷口银边（金属圈）
-    const core = addBox(flameCoreGeo, matFlame, -1.79, 0.72, z); // 焰芯
-    core.scale.set(0, 0, 0); // 默认隐藏（靠缩放归零，沿用原实现思路）
-    flames.push(core);
+  for (const z of NOZZLE_Z) {
+    for (const y of NOZZLE_Y) {
+      addBox(nozzleShellGeo, matDark2, -1.64, y, z);  // 喷口壳
+      addBox(nozzleRimGeo, matSilver, -1.73, y, z);   // 喷口银边
+      const core = addBox(flameCoreGeo, matFlame, -1.79, y, z); // 焰芯
+      core.scale.set(0, 0, 0);
+      flames.push(core);
+    }
   }
 
   // ====================================================================
-  // 5) 尾翼：横向细长板 + 两根立柱（增强“稳”的视觉印象）
+  // 5) 上翘式双层尾翼（位于 2×2 喷口上方，不遮挡焰芯）
+  //    下层 rotX=-8°、上层 rotX=-14°；蓝色翼面 + 黑色立柱。
   // ====================================================================
-  addBox(new THREE.BoxGeometry(0.3, 0.06, 1.4), matBody, -1.45, 1.42, 0);
+  addBox(new THREE.BoxGeometry(0.28, 0.05, 1.5), matBody, -1.45, 1.58, 0, 0, 0, -8 * Math.PI / 180);
+  addBox(new THREE.BoxGeometry(0.24, 0.05, 1.3), matBody, -1.50, 1.76, 0, 0, 0, -14 * Math.PI / 180);
   for (const side of [1, -1]) {
-    addBox(new THREE.BoxGeometry(0.1, 0.36, 0.1), matDark, -1.45, 1.20, side * 0.5);
+    addBox(new THREE.BoxGeometry(0.08, 0.18, 0.08), matDark, -1.45, 1.44, side * 0.5);
   }
 
   // ---------- 漂移烟雾（保留原逻辑）----------
@@ -121,7 +148,6 @@ export function createVehicleMesh() {
     if (!sceneRef) return;
     if (smokePool.length >= MAX_SMOKE) return;
     const mesh = new THREE.Mesh(smokeGeo, smokeMat.clone());
-    // 烟雾从后轮外侧生成（世界坐标，不随车转）
     const c = Math.cos(group.rotation.y);
     const s = Math.sin(group.rotation.y);
     const localX = -1.5;
@@ -144,18 +170,18 @@ export function createVehicleMesh() {
     if (scene) sceneRef = scene;
     visualTime += dt;
 
-    // 位置 / 朝向：赋值方式与换模型前完全一致
+    // position / yaw：赋值方式与换模型前完全一致
     group.position.set(state.x, 0, state.z);
     group.rotation.y = -state.yaw;
 
-    // 漂移 roll：逻辑原样保留（车身变宽但幅度不放大）
+    // 漂移 roll：逻辑原样保留（幅度沿用 ±0.15，未放大）
     let targetRoll = 0;
     if (state.state === 'drifting') {
       targetRoll = THREE.MathUtils.clamp(-state.slipAngle * 0.3, -0.15, 0.15);
     }
     group.rotation.x += (targetRoll - group.rotation.x) * Math.min(1, dt * 10);
 
-    // ---------- 尾焰：从单个 Box 迁移为四个焰芯（颜色/闪烁节奏沿用原实现）----------
+    // ---------- 尾焰：四个焰芯同步（颜色/闪烁节奏沿用原实现，仅布局由横向变为 2×2）----------
     const active = state.nitroActive || state.smallBoostActive;
     if (active) {
       matFlame.color.setHex(state.nitroActive ? COLOR_NITRO : COLOR_SMALL);
@@ -194,10 +220,9 @@ export function createVehicleMesh() {
 
   /**
    * 只读：返回两个后轮的世界坐标（供胎痕 emit 使用）。
-   * ★ 本轮换大轮胎后必须更新：轮胎中心 y=0.475、半径 0.475 → 接地点 y=0；
-   *   后轮本地坐标从旧的 (-1.15,0.2,±0.95) 改为 (-1.15,0,±0.92)，
-   *   其中 z=±0.92 是新轮距（WHEEL_Z），x 不变（轴距未变），
-   *   这样胎痕才从新的后轮接地点发出而不是车身中部/空中。
+   * ★ 返回“后轮接地点”而非轮心：多边形轮胎半径 0.475、轮心 y=0.475，
+   *   故接地点 y=0（REAR_CONTACT_Y），x=-1.15（轴距不变），z=±0.92（轮距不变）。
+   *   轮胎从 Box 换成 Cylinder 不改变接地点高度，但必须按新轮心重算以保胎痕不浮空/不穿地。
    *   函数签名与返回格式不变。
    */
   function getRearWheelWorldPositions() {
