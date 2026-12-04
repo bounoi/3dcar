@@ -26,7 +26,8 @@ const COLOR_SMALL = 0xffe45e;      // 小喷亮黄
 
 // ---------- 几何常量 ----------
 export const POLYGON_SIDES = 10;   // 轮胎多边形边数（10 边，可在 8–12 间微调）
-export const TREAD_COUNT = 12;     // 每轮胎胎面颗粒数（4 轮共 48 个小 Mesh）
+export const TREAD_BANDS = 3;      // 每条轮胎的胎面纹理条数（3 条沿轴向并排的凸起花纹带）
+export const TREAD_COUNT = 12;     // 每条纹理带沿圆周的颗粒数（3 带 ×12 ×4 轮 = 144 个小 Mesh）
 const WHEEL_R = 0.475;             // 轮胎半径（保持原有大脚尺寸：直径 0.95m）
 const WHEEL_W = 0.55 * 1.05;       // 轮胎宽度（轴向厚度，略加宽增强越野感）
 const WHEEL_X = 1.15;              // 前后轴 ±1.15（轴距 2.3m）
@@ -70,8 +71,10 @@ export function createVehicleMesh() {
   const tireGeo = new THREE.CylinderGeometry(WHEEL_R, WHEEL_R, WHEEL_W, POLYGON_SIDES, 1);
   const hubGeo = new THREE.BoxGeometry(WHEEL_R * 1.1, WHEEL_R * 1.1, 0.06);
   const hubOffset = WHEEL_W / 2 + 0.03; // 轮毂贴到轮胎外侧面
-  // 颗粒：X=径向厚度 0.10、Y=切向 0.06、Z=沿轴向宽 0.07
-  const treadGeo = new THREE.BoxGeometry(0.10, 0.06, 0.07);
+  // 颗粒：X=径向厚度 0.10、Y=切向 0.06、Z=沿轴向宽 0.055
+  // 3 条纹理带沿轴向（Z）并排，每条带是一圈 12 个凸起方块
+  const treadGeo = new THREE.BoxGeometry(0.10, 0.06, 0.055);
+  const BAND_STEP = WHEEL_W / (TREAD_BANDS + 1); // 轴向等分出 3 条带的中心位置
   const wheelGroups = []; // 四个 wheelGroup，sync 中统一设置 rotation.z
 
   for (const x of [WHEEL_X, -WHEEL_X]) {
@@ -92,18 +95,23 @@ export function createVehicleMesh() {
       hub.position.set(0, 0, side * hubOffset);
       wheelGroup.add(hub);
 
-      // 胎面颗粒：沿圆周（XY 平面，因轴沿 Z）均匀 12 个；
-      // θ = 2πi/N，中心放在 R+0.01（一半露出胎面），rotation.z=θ 使 Box 的 X（径向厚度）朝外。
-      for (let i = 0; i < TREAD_COUNT; i++) {
-        const theta = (2 * Math.PI * i) / TREAD_COUNT;
-        const particle = new THREE.Mesh(treadGeo, matTread);
-        particle.position.set(
-          (WHEEL_R + 0.01) * Math.cos(theta),
-          (WHEEL_R + 0.01) * Math.sin(theta),
-          0,
-        );
-        particle.rotation.z = theta;
-        wheelGroup.add(particle);
+      // 胎面纹理：3 条沿轴向（Z）并排的花纹带，每条带沿圆周（XY 平面）均匀 12 个颗粒。
+      // 带中心 z = (band+1 - (TREAD_BANDS+1)/2) × BAND_STEP，左右对称分布。
+      // θ = 2πi/N，颗粒中心放在 R+0.01（一半露出胎面），
+      // rotation.z = θ 使 Box 的 X（径向厚度 0.10）朝外、Y（切向 0.06）贴圆周。
+      for (let band = 0; band < TREAD_BANDS; band++) {
+        const bandZ = (band + 1 - (TREAD_BANDS + 1) / 2) * BAND_STEP;
+        for (let i = 0; i < TREAD_COUNT; i++) {
+          const theta = (2 * Math.PI * i) / TREAD_COUNT;
+          const particle = new THREE.Mesh(treadGeo, matTread);
+          particle.position.set(
+            (WHEEL_R + 0.01) * Math.cos(theta),
+            (WHEEL_R + 0.01) * Math.sin(theta),
+            bandZ,
+          );
+          particle.rotation.z = theta;
+          wheelGroup.add(particle);
+        }
       }
 
       wheelGroups.push(wheelGroup);

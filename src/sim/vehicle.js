@@ -338,11 +338,21 @@ export class Vehicle {
     if (this.state === 'normal') {
       this.yaw += steerDir * tuning.steerRate * steerScale * dt;
     } else if (this.state === 'drifting') {
-      if (counterSteering) {
-        // 规则 2：反打方向 → 车身朝速度方向回正
-        this.yaw -= clamp(slipAngle, -tuning.counterSteerYawRate * dt, tuning.counterSteerYawRate * dt);
-      } else if (steerDir !== 0) {
+      // 漂移中始终响应方向键：反打方向时也必须让车头真正转过去，
+      // 否则只靠下面的 slipAngle 回正，车身一旦对齐速度方向(slipAngle≈0)就不再转向。
+      if (steerDir !== 0) {
         this.yaw += steerDir * tuning.driftSteerRate * steerScale * dt;
+      }
+      if (counterSteering) {
+        // 规则 2：反打方向 → 车身额外朝速度方向回正（原回正效果保留）。
+        // 注意：slipAngle≈0 时这一项为 0，不再额外回正。
+        this.yaw -= clamp(slipAngle, -tuning.counterSteerYawRate * dt, tuning.counterSteerYawRate * dt);
+        // 车身已基本对齐速度方向（夹角小于阈值）：反打完成，
+        // 此时把 driftDir 切到新方向，退出“反打”模式，
+        // 后续 → 就是正常的漂移转向，侧滑注入也按新方向进行，不再与转向互相抵消。
+        if (Math.abs(slipAngle) < tuning.alignThreshold) {
+          this.driftDir = Math.sign(steerDir);
+        }
       }
     } else { // recovering
       // 自动回正；玩家往回正方向打方向会加速这一过程
