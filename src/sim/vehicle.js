@@ -142,6 +142,10 @@ export function getTuning() {
 const KMH_PER_MPS = 3.6;
 const TAU = Math.PI * 2;
 
+// 小喷新规则：漂移键 + 左右方向键持续按住多久后开启小喷窗口（秒）。
+// 不再要求“松开漂移键 / 车身回正”，漂移中按 W 即可触发。
+const DRIFT_BOOST_READY_TIME = 1.0;
+
 function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
 }
@@ -206,7 +210,9 @@ export class Vehicle {
 
     this.time = 0;                  // 仿真累计时间 (s)，用于小喷窗口判定
     this.driftDir = 0;              // 进入漂移时的方向：+1 左，-1 右
-    this.boostWindowStart = -Infinity; // 最近一次 recovering → normal 的时刻
+    this.driftHoldTime = 0;         // 漂移键 + 方向键持续按住的时间（秒），用于 2s 小喷开窗
+    this.driftBoostReady = false;   // 本次漂移是否已达到 2s（开窗）
+    this.boostWindowStart = -Infinity; // 最近一次开启小喷窗口的时刻
 
     this.slipAngle = 0;
     this._speedMultiplier = 1;
@@ -256,6 +262,8 @@ export class Vehicle {
     // ====================================================================
     // 状态机
     // ====================================================================
+    const holdingDriftSteer = input.drift && steerDir !== 0; // 漂移键 + 方向键是否同时按住
+
     if (this.state === 'normal') {
       // 规则 1：speed > 30 km/h 且 Shift + 方向键 → drifting
       const canDrift =
@@ -265,34 +273,48 @@ export class Vehicle {
       if (canDrift) {
         this.state = 'drifting';
         this.driftDir = steerDir;
+        this.driftHoldTime = 0;
+        this.driftBoostReady = false;
       }
     } else if (this.state === 'drifting') {
       // 规则 2：松开 Shift 不立即退出，而是进入 recovering
       if (!input.drift) {
         this.state = 'recovering';
+      } else if (holdingDriftSteer) {
+        // ★ 新小喷前置：漂移键 + 方向键持续按住满 2s 即开窗，
+        //   不再要求松开漂移键或车身回正。
+        this.driftHoldTime += dt;
+        if (this.driftHoldTime >= DRIFT_BOOST_READY_TIME) {
+          this.driftBoostReady = true;
+        }
       }
     } else if (this.state === 'recovering') {
       // 规则 2：夹角 < alignThreshold 才算回正完成
       if (Math.abs(slipAngle) < tuning.alignThreshold || baseSpeed < tuning.minAlignSpeed) {
         this.state = 'normal';
-        // 规则 3：记录小喷窗口起点（位置与条件不变）
-        this.boostWindowStart = this.time;
+        this.boostWindowStart = this.time; // 兼容旧路径：回正也开窗
         this.driftDir = 0;
       }
     }
 
     // ====================================================================
-    // 规则 3：小喷窗口 —— boostWindowStart 后 smallBoostWindow 内按下 boost 键（W）
-    // 窗口起点/时长不变，仅把触发源从“松开再按 ↑”改为外部传入的按下沿。
+    // 规则 3：小喷窗口 —— 满足任一前置即开窗，窗口内按下 boost 键（W）触发
+    //   前置 A（新）：漂移键 + 方向键按住满 2s，且此刻仍在漂移中（无需松键/回正）
+    //   前置 B（旧）：recovering → normal 回正瞬间，持续 smallBoostWindow
     // ====================================================================
-    const windowOpen =
+    const driftWindowOpen =
+      this.state === 'drifting' && this.driftBoostReady && holdingDriftSteer;
+    const recoverWindowOpen =
       this.state === 'normal' &&
       this.time >= this.boostWindowStart &&
       this.time - this.boostWindowStart <= tuning.smallBoostWindow;
+    const windowOpen = driftWindowOpen || recoverWindowOpen;
 
     if (windowOpen && input.smallBoostPressed) {
       this.smallBoostTimer = tuning.smallBoostDuration;
-      this.boostWindowStart = -Infinity; // 防止同一窗口重复触发
+      this.boostWindowStart = -Infinity; // 防止旧路径重复触发
+      this.driftBoostReady = false;      // 防止新路径重复触发
+      this.driftHoldTime = 0;
       this.lastEvent = 'smallBoost';
     }
 
@@ -432,9 +454,10 @@ export class Vehicle {
     const baseSpeedMps = Math.hypot(this.vx, this.vz);
     const effectiveMps = baseSpeedMps * this._speedMultiplier;
     const windowOpen =
-      this.state === 'normal' &&
-      this.time >= this.boostWindowStart &&
-      this.time - this.boostWindowStart <= tuning.smallBoostWindow;
+      (this.state === 'drifting' && this.driftBoostReady) || // 新：漂移中按住满 2s
+      (this.state === 'normal' &&
+        this.time >= this.boostWindowStart &&
+        this.time - this.boostWindowStart <= tuning.smallBoostWindow); // 旧：回正窗口
 
     return {
       // —— 必需字段 ——

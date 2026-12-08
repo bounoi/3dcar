@@ -62,20 +62,30 @@ export function createTrackMesh(track, scene) {
   // 十一城分支（hasFence !== false）：以下所有代码保持原样
   // ====================================================================
 
-  // ---------- 路面：每个路径段一个细长 Box ----------
+  // ---------- 路面：每个路径段一个细长 Box + 每个节点一个方块接头（无缝） ----------
+  // ★ 几何朝向：seg 绕 Y 旋转 -atan2(dz,dx) 后，局部 +X 对齐“段方向”，
+  //   因此 BoxGeometry 的 X 尺寸必须是【段长】、Z 尺寸必须是【路宽】。
+  //   （旧代码把两者写反，导致实际路宽≈段长 5~10m，而非设定的 12m。）
+  // ★ 相邻直段在弯道外侧会留下三角形缝隙：在每个路径节点补一个 width×width 的
+  //   方块接头（同样高 0.1、同 y=0.05），让路面首尾相接、转角不留缝。
   const roadMat = new THREE.MeshStandardMaterial({ color: COLOR_ROAD, roughness: 0.95, metalness: 0 });
   const path = track.path;
   const n = path.length;
+  const halfW = track.width / 2;
   for (let i = 0; i < n; i++) {
     const a = path[i];
     const b = path[(i + 1) % n];
     const dx = b.x - a.x;
     const dz = b.z - a.z;
     const len = Math.hypot(dx, dz);
-    const seg = new THREE.Mesh(new THREE.BoxGeometry(track.width, 0.1, len + 0.05), roadMat);
+    const seg = new THREE.Mesh(new THREE.BoxGeometry(len + 0.1, 0.1, track.width), roadMat);
     seg.position.set((a.x + b.x) / 2, 0.05, (a.z + b.z) / 2);
-    seg.rotation.y = -Math.atan2(dz, dx); // 局部 +X 对齐段方向（与 vehicleMesh 同一约定）
+    seg.rotation.y = -Math.atan2(dz, dx); // 局部 +X 对齐段方向
     group.add(seg);
+    // 节点接头：方块覆盖转角外侧，保证连续无缝
+    const joint = new THREE.Mesh(new THREE.BoxGeometry(track.width, 0.1, track.width), roadMat);
+    joint.position.set(a.x, 0.05, a.z);
+    group.add(joint);
   }
 
   // ---------- 线性围栏（本轮替换原低矮方块护栏）----------
